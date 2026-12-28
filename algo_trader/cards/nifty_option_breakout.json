@@ -1,0 +1,15 @@
+{
+  "name": "Nifty option breakout (card 1)",
+  "underlying": "NIFTY",
+  "index_key": "NSE_INDEX|Nifty 50",
+  "price_band_low": 50,
+  "price_band_high": 70,
+  "target_price": 60,
+  "select_time": "09:20",
+  "trigger_rise_percent": 50,
+  "sl_percent_of_buy_price": 50,
+  "last_entry_time": "15:25",
+  "exit_time": "09:25",
+  "lots": 1,
+  "slippage_percent": 0
+}
