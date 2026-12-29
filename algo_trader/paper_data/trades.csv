@@ -1,0 +1,2 @@
+entry_date,side,trading_symbol,strike,expiry,ref_price,trigger,entry_time,entry_price,sl,exit_time,exit_price,exit_reason,lot_size,lots,pnl_points,pnl_rupees
+2026-12-28,CE,NIFTY 25300 CE 29 DEC 26,25300.0,2026-12-29,68.95,103.4,2026-12-28 10:19,103.4,51.7,2026-12-29 09:25,60.75,TIME_EXIT,65,1,-42.65,-2772.25

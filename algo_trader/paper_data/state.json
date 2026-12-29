@@ -1,22 +1,23 @@
 {
   "open": [
     {
-      "entry_date": "2026-12-28",
-      "side": "CE",
-      "key": "NSE_FO|63920",
-      "trading_symbol": "NIFTY 25300 CE 29 DEC 26",
-      "strike": 25300.0,
-      "expiry": "2026-12-29",
+      "entry_date": "2026-12-29",
+      "side": "PE",
+      "key": "NSE_FO|43999",
+      "trading_symbol": "NIFTY 25100 PE 05 JAN 27",
+      "strike": 25100.0,
+      "expiry": "2027-01-05",
       "lot_size": 65,
       "lots": 1,
-      "ref_price": 68.95,
-      "trigger": 103.4,
-      "entry_time": "2026-12-28 10:19",
-      "entry_price": 103.4,
-      "sl": 51.7
+      "ref_price": 64.65,
+      "trigger": 97.0,
+      "entry_time": "2026-12-29 12:24",
+      "entry_price": 97.0,
+      "sl": 48.5
     }
   ],
   "processed_days": [
-    "2026-12-28"
+    "2026-12-28",
+    "2026-12-29"
   ]
 }
