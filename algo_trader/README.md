@@ -13,6 +13,10 @@ writes down what the strategy *would* have done.
 5. No entries at or after 3:25 PM. 1 lot.
 
 ## What it produces (folder `paper_data/`)
+- `REPORT.md`       **the easy table**: one row per day (call and put picked, trigger
+                    levels and times, buy time and price, stop-loss, result, P&L).
+                    Open it on GitHub and it shows as a table. The same table is also
+                    shown at the bottom of every run's page in the Actions tab.
 - `trades.csv`      one row per finished trade, with profit/loss in points and rupees
 - `daily_log.jsonl` what it picked each day, and why
 - `state.json`      the position being carried overnight (if any)

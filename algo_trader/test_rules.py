@@ -164,8 +164,16 @@ def test_end_to_end_sl_day_then_new_expiry_next_day():
         assert len(rows) == 2 and "SL_SAME_DAY" in rows[1]           # header + ONE trade
         log = [json.loads(l) for l in (sd / "daily_log.jsonl").read_text().splitlines()]
         assert log[0]["expiry"] == "2026-12-22"                       # day before expiry -> current
-        for side in ("call", "put"):
-            assert 50 <= log[0][side]["ref"] <= 70, log[0][side]
+        for side in ("CE", "PE"):
+            assert 50 <= log[0]["legs"][side]["ref"] <= 70, log[0]["legs"][side]
+        assert log[0]["legs"]["CE"]["hit_time"] == "10:30"            # call touched +50%
+        assert log[0]["legs"]["PE"]["hit_time"] is None               # put never did
+        from .report import build_rows, to_markdown
+        rows = build_rows(sd)
+        assert rows[0]["result"] == "Stop-loss hit (same day)" and rows[0]["bought"] == "Call"
+        assert rows[0]["cumulative"] == rows[0]["pnl_rupees"] < 0
+        md = to_markdown(rows)
+        assert "Stop-loss hit (same day)" in md and "hit 10:30" in md and "not hit" in md
         s1b = process_day(api, D1, CARD, sd)                          # second run same day
         assert s1b["entry"] == "already processed"
         process_day(api, D2, CARD, sd)                                # expiry day
@@ -194,6 +202,31 @@ def test_end_to_end_carry_and_925_exit():
         rows = (sd / "trades.csv").read_text().strip().splitlines()
         assert len(rows) == 2 and "TIME_EXIT" in rows[1]
         assert json.loads((sd / "state.json").read_text())["open"] == []
+
+
+def test_report_open_position_and_old_log_format():
+    from .report import build_rows, to_markdown
+    with tempfile.TemporaryDirectory() as td:
+        sd = Path(td)
+        # a log line written by the first version (no "legs" key) plus an open position
+        old = {"day": "2026-12-28", "expiry": "2026-12-29", "spot_at_select": 26100.0,
+               "call": {"trading_symbol": "NIFTY 26500 CE 29 DEC 26", "ref": 61.5},
+               "put": {"trading_symbol": "NIFTY 25700 PE 29 DEC 26", "ref": 55.0},
+               "status": "open"}
+        (sd / "daily_log.jsonl").write_text(json.dumps(old) + "\n")
+        (sd / "state.json").write_text(json.dumps({"processed_days": ["2026-12-28"], "open": [{
+            "entry_date": "2026-12-28", "side": "PE", "entry_time": "2026-12-28 11:02",
+            "entry_price": 82.5, "sl": 41.25}]}))
+        rows = build_rows(sd)
+        assert rows[0]["result"].startswith("Open") and rows[0]["bought"] == "Put"
+        assert rows[0]["call"]["strike"] == 26500 and rows[0]["buy_time"] == "11:02"
+        assert "26500 @ 61.50" in to_markdown(rows)
+
+
+def test_report_with_no_data():
+    from .report import to_markdown, build_rows
+    with tempfile.TemporaryDirectory() as td:
+        assert "No days recorded yet" in to_markdown(build_rows(Path(td)))
 
 
 if __name__ == "__main__":

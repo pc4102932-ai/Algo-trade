@@ -143,8 +143,7 @@ def process_day(api, day: date, card: dict, state_dir: Path) -> dict:
             _log(state_dir, {
                 "day": day, "spot_at_select": spot, "atm": atm, "expiry": expiry,
                 "strikes_scanned": scans,
-                "call": legs["CE"] and {k: legs["CE"][k] for k in ("trading_symbol", "ref")},
-                "put": legs["PE"] and {k: legs["PE"][k] for k in ("trading_symbol", "ref")},
+                "legs": res.get("legs_info"),
                 "outcome": res.get("trade") or res.get("position") or res.get("reason"),
                 "status": res["status"],
             })
@@ -173,6 +172,11 @@ def main(argv=None):
         return 1
     print(f"Paper trader - {card['name']} - {day}")
     process_day(api, day, card, Path(a.state_dir))
+    try:  # the table is a convenience; never let it hide a successful run
+        from .report import write_report
+        print(f"Report written: {write_report(Path(a.state_dir))}")
+    except Exception as e:  # noqa: BLE001
+        print(f"(report skipped: {type(e).__name__}: {e})")
     return 0
 
 

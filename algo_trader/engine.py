@@ -128,14 +128,21 @@ def simulate_entry_day(day: date, legs: dict, card: dict) -> dict:
             | {"status": "open", "position": {...}}
     """
     hits = []
+    info = {"CE": None, "PE": None}   # what each side looked like, for the report
     for side, leg in legs.items():
         if not leg or leg.get("ref") is None:
             continue
         h = find_trigger(leg["candles"], day, leg["ref"], card)
+        info[side] = {
+            "symbol": leg["trading_symbol"], "strike": leg["strike"],
+            "ref": leg["ref"],
+            "trigger": round_tick(leg["ref"] * (1 + card["trigger_rise_percent"] / 100.0)),
+            "hit_time": h["candle"].ts.strftime("%H:%M") if h else None,
+        }
         if h:
             hits.append((h["candle"].ts, -h["strength"], side, h))
     if not hits:
-        return {"status": "no_trade",
+        return {"status": "no_trade", "legs_info": info,
                 "reason": "no option rose enough before the entry cut-off"}
     hits.sort(key=lambda x: (x[0], x[1]))  # earliest first; tie -> bigger move
     _, _, side, h = hits[0]
@@ -156,9 +163,9 @@ def simulate_entry_day(day: date, legs: dict, card: dict) -> dict:
             continue
         if c.l <= sl:
             px = c.o if c.o <= sl else sl  # gap down: filled at the open
-            return {"status": "closed",
+            return {"status": "closed", "legs_info": info,
                     "trade": _trade_record(pos, c.ts, px, "SL_SAME_DAY")}
-    return {"status": "open", "position": pos}
+    return {"status": "open", "legs_info": info, "position": pos}
 
 
 # --------------------------------------------------------------------------
