@@ -1,4 +1,4 @@
-name: Paper trader (card 1)name: Paper trader (card 1)
+name: Paper trader (card 1)
 
 # Runs every weekday at 3:45 PM India time (10:15 UTC), after the market closes.
 # Paper trading only: it reads prices and writes a log. It sends NO orders.
@@ -48,62 +48,6 @@ jobs:
         run: |
           if [ -f algo_trader/paper_data/REPORT.md ]; then
             cat algo_trader/paper_data/REPORT.md >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Save results back to the repo
-        run: |
-          git config user.name "paper-trader"
-          git config user.email "paper-trader@users.noreply.github.com"
-          git add algo_trader/paper_data
-          if git diff --cached --quiet; then
-            echo "Nothing new to save."
-          else
-            git commit -m "Paper trader update"
-            git push
-          fi
-
-
-# Runs every weekday at 3:45 PM India time (10:15 UTC), after the market closes.
-# Paper trading only: it reads prices and writes a log. It sends NO orders.
-on:
-  schedule:
-    - cron: "15 10 * * 1-5"
-  workflow_dispatch:
-    inputs:
-      date:
-        description: "Optional day to process, YYYY-MM-DD (leave empty for today)"
-        required: false
-
-permissions:
-  contents: write
-
-concurrency:
-  group: paper-trader
-  cancel-in-progress: false
-
-jobs:
-  run:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install
-        run: pip install requests
-
-      - name: Run paper trader
-        env:
-          UPSTOX_ANALYTICS_TOKEN: ${{ secrets.UPSTOX_ANALYTICS_TOKEN }}
-          DAY_INPUT: ${{ github.event.inputs.date }}
-        run: |
-          if [ -n "$DAY_INPUT" ]; then
-            python -m algo_trader.paper_runner --date "$DAY_INPUT"
-          else
-            python -m algo_trader.paper_runner
           fi
 
       - name: Save results back to the repo
