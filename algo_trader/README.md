@@ -1,6 +1,6 @@
 # Algo Trade (paper trader)
 
-**Current version: v1.3** (see CHANGELOG.md for every version)
+**Current version: v1.4** (see CHANGELOG.md for every version)
 
 Paper trading only: nothing here places a real order. It reads Upstox prices
 with the read-only Analytics Token and writes a table of what the strategy
@@ -15,7 +15,7 @@ would have done.
    (Set `"allow_other_side_after_sl": false` in the card to go back to one trade per day.)
 
 ## Where to look
-- `REPORT.md` (top folder): the date-wise table, newest day first, trade 1 and trade 2 on separate rows.
+- `REPORT.csv` (top folder): the date-wise table, newest day first, trade 1 and trade 2 on separate rows. GitHub shows it as a table.
 - `algo_trader/paper_data/`: raw files (trades.csv, daily_log.jsonl, state.json).
 
 ## Running it

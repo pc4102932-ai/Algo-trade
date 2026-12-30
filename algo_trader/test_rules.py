@@ -330,9 +330,26 @@ def test_report_open_position_and_old_log_format():
 def test_report_written_to_chosen_place():
     from .report import write_report, HERE as PKG
     with tempfile.TemporaryDirectory() as td:
-        out = write_report(Path(td), Path(td) / "REPORT.md")
-        assert out.exists() and out.name == "REPORT.md"
-    assert (PKG.parent / "REPORT.md") != (PKG / "paper_data" / "REPORT.md")
+        out = write_report(Path(td), Path(td) / "REPORT.csv")
+        assert out.exists() and out.name == "REPORT.csv"
+    assert (PKG.parent / "REPORT.csv") != (PKG / "paper_data" / "REPORT.csv")
+
+
+def test_csv_report_two_trades():
+    from .report import write_report, CSV_HEAD
+    with tempfile.TemporaryDirectory() as td:
+        sd = Path(td)
+        process_day(FakeAPI(scenario_two_trades), D1, CARD, sd)
+        out = write_report(sd, sd / "REPORT.csv")
+        rows = list(csv.DictReader(out.open(newline="")))
+        assert list(rows[0].keys()) == CSV_HEAD and len(rows) == 2
+        r1, r2 = rows
+        assert (r1["Trade"], r2["Trade"]) == ("1", "2")
+        assert r1["Bought"] == "Call" and r2["Bought"] == "Put"
+        assert r1["Result"] == "Stop-loss hit (same day)" and r2["Result"].startswith("Open")
+        assert r1["Put hit time"] == "12:00" and r1["Put outcome"] == "bought"
+        assert r1["Call outcome"] == "bought" and r1["Total Rs"] == r1["P&L Rs"]
+        assert r2["Date"] == r1["Date"] and r2["Exit price"] == ""
 
 
 def test_report_with_no_data():

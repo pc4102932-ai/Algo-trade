@@ -171,11 +171,50 @@ def to_markdown(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+CSV_HEAD = ["Date", "Trade", "Expiry", "Nifty 9:20",
+            "Call strike", "Call 9:20 price", "Call needs", "Call hit time", "Call outcome",
+            "Put strike", "Put 9:20 price", "Put needs", "Put hit time", "Put outcome",
+            "Bought", "Buy time", "Buy price", "Stop-loss", "Result",
+            "Exit time", "Exit price", "P&L Rs", "Total Rs", "Version"]
+
+
+def _leg_cells(leg) -> list:
+    if not leg:
+        return ["", "", "", "", "none priced 50-70"]
+    outcome = {"bought": "bought", "hit, not taken": "hit, not taken"}.get(
+        leg.get("result"), "hit" if leg.get("hit_time") else "not hit")
+    strike = leg.get("strike")
+    return ["" if strike is None else f"{strike:g}", _n(leg.get("ref")),
+            _n(leg.get("trigger")), leg.get("hit_time") or "", outcome]
+
+
+def to_csv_rows(rows: list[dict]) -> list[list]:
+    """Same information as the markdown table, one clean value per column.
+    Day details are repeated on every row so the file can be sorted or filtered."""
+    out = []
+    by_day = defaultdict(list)
+    for r in rows:
+        by_day[r["date"]].append(r)
+    for day in sorted(by_day, reverse=True):          # newest day first
+        for r in by_day[day]:
+            out.append([r["date"], r["trade_no"], r["expiry"],
+                        _n(r["nifty_920"], "{:.0f}")]
+                       + _leg_cells(r["call"]) + _leg_cells(r["put"])
+                       + [r["bought"] or "-", r["buy_time"] or "-", _n(r["buy_price"]),
+                          _n(r["sl"]), r["result"], r["exit_time"] or "-",
+                          _n(r["exit_price"]), _n(r["pnl_rupees"]), _n(r["cumulative"]),
+                          r["version"] or f"v{VERSION}"])
+    return out
+
+
 def write_report(state_dir: Path, out: Path | None = None) -> Path:
-    """Write the table. By default to REPORT.md in the top folder of the repo
-    (next to the algo_trader folder), where it is easy to find."""
-    path = Path(out) if out else HERE.parent / "REPORT.md"
-    path.write_text(to_markdown(build_rows(Path(state_dir))))
+    """Write the table as REPORT.csv in the top folder of the repo (next to the
+    algo_trader folder). GitHub shows a .csv file as a neat table."""
+    path = Path(out) if out else HERE.parent / "REPORT.csv"
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(CSV_HEAD)
+        w.writerows(to_csv_rows(build_rows(Path(state_dir))))
     return path
 
 

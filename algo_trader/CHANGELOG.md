@@ -2,6 +2,13 @@
 
 Use these names when we talk, e.g. "in Algo Trade v1.3 the Put trade appeared".
 
+## v1.4 (30 Dec 2026)
+- The report is now a CSV file, `REPORT.csv` in the top folder (GitHub shows it as a neat
+  table, and it opens in Excel). Same information as before, but the Call and Put details are
+  split into their own columns (strike, 9:20 price, needs, hit time, outcome).
+- REPORT.md is no longer written (you can delete the old one).
+- Workflow: one extra line so REPORT.csv is saved back to the repo.
+
 ## v1.3 (30 Dec 2026)
 - FIX: after the first trade's stop-loss hits the same day, the OTHER side (Call or Put)
   can now be bought if it crosses its trigger afterwards. Each side trades at most once a
