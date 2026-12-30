@@ -56,6 +56,7 @@ jobs:
           git config user.email "paper-trader@users.noreply.github.com"
           git add algo_trader/paper_data
           if [ -f REPORT.md ]; then git add REPORT.md; fi
+          if [ -f REPORT.csv ]; then git add REPORT.csv; fi
           if git diff --cached --quiet; then
             echo "Nothing new to save."
           else
