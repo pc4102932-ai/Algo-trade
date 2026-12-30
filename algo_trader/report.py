@@ -1,13 +1,16 @@
 """Turns the raw paper-trading files into one easy date-wise table (REPORT.md).
 
-    python -m algo_trader.report            # rewrites paper_data/REPORT.md
+    python -m algo_trader.report            # rewrites REPORT.md in the top folder
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+from collections import defaultdict
 from pathlib import Path
+
+from .version import NAME, VERSION
 
 HERE = Path(__file__).parent
 
@@ -54,39 +57,52 @@ def _hhmm(s) -> str:
 
 
 def build_rows(state_dir: Path) -> list[dict]:
+    """One row per trade (a day can have two), or one row for a day with no trade."""
     log = _read_log(state_dir / "daily_log.jsonl")
-    trades = {t["entry_date"]: t for t in _read_trades(state_dir / "trades.csv")}
+    closed = defaultdict(list)
+    for t in _read_trades(state_dir / "trades.csv"):
+        closed[t["entry_date"]].append(t)
+    opened = defaultdict(list)
     sf = state_dir / "state.json"
-    open_pos = {}
     if sf.exists():
-        open_pos = {p["entry_date"]: p for p in json.loads(sf.read_text()).get("open", [])}
+        for p in json.loads(sf.read_text()).get("open", []):
+            opened[p["entry_date"]].append(p)
+
     rows, cum = [], 0.0
     for e in sorted(log, key=lambda x: str(x["day"])):
         day = str(e["day"])[:10]
         legs = e.get("legs") or _legacy_legs(e)
-        row = {
-            "date": day, "expiry": str(e.get("expiry", ""))[:10],
-            "nifty_920": e.get("spot_at_select"),
-            "call": legs.get("CE"), "put": legs.get("PE"),
-            "bought": "", "buy_time": "", "buy_price": None, "sl": None,
-            "result": "No trade", "exit_time": "", "exit_price": None,
-            "pnl_points": None, "pnl_rupees": None, "cumulative": None,
-        }
-        t, p = trades.get(day), open_pos.get(day)
-        if t:
-            row.update(bought="Call" if t["side"] == "CE" else "Put",
-                       buy_time=_hhmm(t["entry_time"]), buy_price=float(t["entry_price"]),
-                       sl=float(t["sl"]),
-                       result=RESULT_TEXT.get(t["exit_reason"], t["exit_reason"]),
-                       exit_time=t["exit_time"], exit_price=float(t["exit_price"]),
-                       pnl_points=float(t["pnl_points"]), pnl_rupees=float(t["pnl_rupees"]))
-            cum += float(t["pnl_rupees"])
-            row["cumulative"] = round(cum, 2)
-        elif p:
-            row.update(bought="Call" if p["side"] == "CE" else "Put",
-                       buy_time=_hhmm(p["entry_time"]), buy_price=p["entry_price"],
-                       sl=p["sl"], result="Open (carried to next day)")
-        rows.append(row)
+        items = [(int(t.get("trade_no") or 1), "closed", t) for t in closed.get(day, [])]
+        items += [(int(p.get("trade_no") or 1), "open", p) for p in opened.get(day, [])]
+        items.sort(key=lambda x: x[0])
+
+        def base(first):
+            return {"date": day, "expiry": str(e.get("expiry", ""))[:10],
+                    "nifty_920": e.get("spot_at_select"),
+                    "call": legs.get("CE"), "put": legs.get("PE"),
+                    "first_of_day": first, "version": e.get("version", ""),
+                    "trade_no": "-", "bought": "", "buy_time": "", "buy_price": None,
+                    "sl": None, "result": "No trade", "exit_time": "", "exit_price": None,
+                    "pnl_points": None, "pnl_rupees": None, "cumulative": None}
+
+        if not items:
+            rows.append(base(True))
+            continue
+        for i, (n, kind, x) in enumerate(items):
+            row = base(i == 0)
+            row.update(trade_no=n, bought="Call" if x["side"] == "CE" else "Put",
+                       buy_time=_hhmm(x["entry_time"]), sl=float(x["sl"]),
+                       buy_price=float(x["entry_price"]))
+            if kind == "closed":
+                row.update(result=RESULT_TEXT.get(x["exit_reason"], x["exit_reason"]),
+                           exit_time=x["exit_time"], exit_price=float(x["exit_price"]),
+                           pnl_points=float(x["pnl_points"]),
+                           pnl_rupees=float(x["pnl_rupees"]))
+                cum += float(x["pnl_rupees"])
+                row["cumulative"] = round(cum, 2)
+            else:
+                row["result"] = "Open (carried to next day)"
+            rows.append(row)
     return rows
 
 
@@ -96,8 +112,13 @@ def _leg_text(leg) -> str:
     txt = f"{leg['strike']:g} @ {leg['ref']:.2f}" if leg.get("strike") is not None \
         else f"@ {leg['ref']:.2f}"
     if leg.get("trigger") is not None:
-        txt += f" (needs {leg['trigger']:.2f}; " + \
-               (f"hit {leg['hit_time']})" if leg.get("hit_time") else "not hit)")
+        txt += f" (needs {leg['trigger']:.2f}; "
+        if not leg.get("hit_time"):
+            txt += "not hit)"
+        else:
+            tail = {"bought": " → bought", "hit, not taken": ", not taken"}.get(
+                leg.get("result"), "")
+            txt += f"hit {leg['hit_time']}{tail})"
     return txt
 
 
@@ -110,41 +131,57 @@ def to_markdown(rows: list[dict]) -> str:
     wins = [r for r in closed if r["pnl_rupees"] > 0]
     total = sum(r["pnl_rupees"] for r in closed)
     still_open = [r for r in rows if r["result"].startswith("Open")]
-    out = ["# Paper trading report - Nifty option breakout (card 1)", "",
-           "Paper trading only: no real orders. Prices are one-minute candles from Upstox.", "",
-           f"- Days logged: **{len(rows)}**  |  Trades finished: **{len(closed)}**  |  "
+    days = len({r["date"] for r in rows})
+    out = [f"# Paper trading report - Nifty option breakout (card 1)", "",
+           f"**{NAME} v{VERSION}**. Paper trading only: no real orders. "
+           "Prices are one-minute candles from Upstox.", "",
+           f"- Days logged: **{days}**  |  Trades finished: **{len(closed)}**  |  "
            f"Open now: **{len(still_open)}**",
            f"- Winning trades: **{len(wins)}**" +
            (f" ({100 * len(wins) / len(closed):.0f}%)" if closed else ""),
            f"- Total P&L (1 lot, before brokerage and charges): **Rs {total:,.2f}**", ""]
     if not rows:
         return "\n".join(out + ["_No days recorded yet._", ""])
-    head = ["Date", "Expiry", "Nifty 9:20", "Call (strike @ 9:20 price)",
+    head = ["Date", "Trade", "Expiry", "Nifty 9:20", "Call (strike @ 9:20 price)",
             "Put (strike @ 9:20 price)", "Bought", "Buy time", "Buy price",
             "Stop-loss", "Result", "Exit time", "Exit price", "P&L Rs", "Total Rs"]
     out.append("| " + " | ".join(head) + " |")
     out.append("|" + "|".join(["---"] * len(head)) + "|")
-    for r in reversed(rows):  # newest day first
-        cells = [r["date"], r["expiry"], _n(r["nifty_920"], "{:.0f}"),
-                 _leg_text(r["call"]), _leg_text(r["put"]), r["bought"] or "-",
-                 r["buy_time"] or "-", _n(r["buy_price"]), _n(r["sl"]), r["result"],
-                 r["exit_time"] or "-", _n(r["exit_price"]), _n(r["pnl_rupees"], "{:,.2f}"),
-                 _n(r["cumulative"], "{:,.2f}")]
-        out.append("| " + " | ".join(cells) + " |")
-    out += ["", "_Buy price = trigger level (or the open if the minute opened above it). "
-            "Exit time of a day's trade is on the following trading day unless the "
-            "stop-loss hit the same day._", ""]
+    by_day = defaultdict(list)
+    for r in rows:
+        by_day[r["date"]].append(r)
+    for day in sorted(by_day, reverse=True):          # newest day first
+        for r in by_day[day]:                          # trade 1, then trade 2
+            f = r["first_of_day"]
+            cells = [r["date"], str(r["trade_no"]),
+                     r["expiry"] if f else "",
+                     _n(r["nifty_920"], "{:.0f}") if f else "",
+                     _leg_text(r["call"]) if f else "",
+                     _leg_text(r["put"]) if f else "",
+                     r["bought"] or "-", r["buy_time"] or "-", _n(r["buy_price"]),
+                     _n(r["sl"]), r["result"], r["exit_time"] or "-",
+                     _n(r["exit_price"]), _n(r["pnl_rupees"], "{:,.2f}"),
+                     _n(r["cumulative"], "{:,.2f}")]
+            out.append("| " + " | ".join(cells) + " |")
+    out += ["", "_Each side (Call, Put) trades at most once a day and there is never more "
+            "than one open position. After a stop-loss, the other side is bought only if it "
+            "crosses its trigger afterwards. Buy price = trigger level (or the open if the "
+            "minute opened above it). Total = running total in the order trades were "
+            "entered._", ""]
     return "\n".join(out)
 
 
-def write_report(state_dir: Path) -> Path:
-    state_dir.mkdir(parents=True, exist_ok=True)
-    path = state_dir / "REPORT.md"
-    path.write_text(to_markdown(build_rows(state_dir)))
+def write_report(state_dir: Path, out: Path | None = None) -> Path:
+    """Write the table. By default to REPORT.md in the top folder of the repo
+    (next to the algo_trader folder), where it is easy to find."""
+    path = Path(out) if out else HERE.parent / "REPORT.md"
+    path.write_text(to_markdown(build_rows(Path(state_dir))))
     return path
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--state-dir", default=str(HERE / "paper_data"))
-    print(write_report(Path(ap.parse_args().state_dir)))
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+    print(write_report(Path(a.state_dir), Path(a.out) if a.out else None))

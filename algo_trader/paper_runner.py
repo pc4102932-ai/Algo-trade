@@ -4,8 +4,9 @@ Run once a day after the market closes (the GitHub workflow does this at 3:45 PM
   1. finish any carried position whose exit day has come,
   2. replay today's rules on today's 1-minute candles and log the result.
 
-    python -m algo_trader.paper_runner               # today
+    python -m algo_trader.paper_runner                  # today
     python -m algo_trader.paper_runner --date 2026-12-21
+    python -m algo_trader.paper_runner --date "2026-12-30 redo"   # recompute that day
 """
 from __future__ import annotations
 
@@ -18,12 +19,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import engine
+from .version import NAME, VERSION
 
 IST = ZoneInfo("Asia/Kolkata")
 HERE = Path(__file__).parent
 MAX_SCAN = 150  # safety cap on strikes looked at per side
 
-TRADE_COLUMNS = ["entry_date", "side", "trading_symbol", "strike", "expiry",
+TRADE_COLUMNS = ["entry_date", "trade_no", "side", "trading_symbol", "strike", "expiry",
                  "ref_price", "trigger", "entry_time", "entry_price", "sl",
                  "exit_time", "exit_price", "exit_reason", "lot_size", "lots",
                  "pnl_points", "pnl_rupees"]
@@ -40,6 +42,35 @@ def _save_state(d: Path, st: dict):
     (d / "state.json").write_text(json.dumps(st, indent=2))
 
 
+def _read_trades_file(f: Path):
+    with f.open(newline="") as fh:
+        r = csv.DictReader(fh)
+        return list(r.fieldnames or []), list(r)
+
+
+def _write_trades_file(f: Path, rows: list):
+    with f.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=TRADE_COLUMNS)
+        w.writeheader()
+        for row in rows:
+            w.writerow({k: row.get(k, "") for k in TRADE_COLUMNS})
+
+
+def _migrate_trades(d: Path):
+    """Upgrade an older trades.csv (no trade_no column) in place."""
+    f = d / "trades.csv"
+    if not f.exists():
+        return
+    header, rows = _read_trades_file(f)
+    if header == TRADE_COLUMNS:
+        return
+    for row in rows:
+        row.setdefault("trade_no", "1")
+        if not row.get("trade_no"):
+            row["trade_no"] = "1"
+    _write_trades_file(f, rows)
+
+
 def _append_trade(d: Path, trade: dict):
     f = d / "trades.csv"
     new = not f.exists()
@@ -53,6 +84,25 @@ def _append_trade(d: Path, trade: dict):
 def _log(d: Path, entry: dict):
     with (d / "daily_log.jsonl").open("a") as fh:
         fh.write(json.dumps(entry, default=str) + "\n")
+
+
+def redo_day(d: Path, day: date):
+    """Forget what was recorded for the ENTRY side of one day so it can be recomputed."""
+    iso = day.isoformat()
+    f = d / "daily_log.jsonl"
+    if f.exists():
+        keep = [ln for ln in f.read_text().splitlines()
+                if ln.strip() and str(json.loads(ln).get("day"))[:10] != iso]
+        f.write_text("".join(ln + "\n" for ln in keep))
+    _migrate_trades(d)
+    t = d / "trades.csv"
+    if t.exists():
+        _, rows = _read_trades_file(t)
+        _write_trades_file(t, [r for r in rows if r.get("entry_date") != iso])
+    st = _load_state(d)
+    st["open"] = [p for p in st["open"] if p["entry_date"] != iso]
+    st["processed_days"] = [x for x in st["processed_days"] if x != iso]
+    _save_state(d, st)
 
 
 def _scan_side(api, by_strike: dict, atm: float, side: str, day: date,
@@ -78,6 +128,7 @@ def _scan_side(api, by_strike: dict, atm: float, side: str, day: date,
 
 def process_day(api, day: date, card: dict, state_dir: Path) -> dict:
     state_dir.mkdir(parents=True, exist_ok=True)
+    _migrate_trades(state_dir)
     state = _load_state(state_dir)
     summary = {"day": day.isoformat(), "closed_carried": 0, "entry": None}
 
@@ -102,7 +153,7 @@ def process_day(api, day: date, card: dict, state_dir: Path) -> dict:
                   f"@ {trade['exit_price']} (P&L Rs {trade['pnl_rupees']})")
     state["open"] = still_open
 
-    # 2) today's entry ---------------------------------------------------
+    # 2) today's entries ---------------------------------------------------
     if day.isoformat() in state["processed_days"]:
         summary["entry"] = "already processed"
     elif day.weekday() >= 5:
@@ -135,32 +186,36 @@ def process_day(api, day: date, card: dict, state_dir: Path) -> dict:
                               "ref": prices[k], "candles": cache[c["key"]]}
             res = engine.simulate_entry_day(day, legs, card)
             summary["entry"] = res["status"]
-            if res["status"] == "closed":
-                _append_trade(state_dir, res["trade"])
-            elif res["status"] == "open":
+            for t in res["trades"]:
+                _append_trade(state_dir, t)
+            if res["position"]:
                 state["open"].append(res["position"])
             state["processed_days"].append(day.isoformat())
             _log(state_dir, {
-                "day": day, "spot_at_select": spot, "atm": atm, "expiry": expiry,
-                "strikes_scanned": scans,
-                "legs": res.get("legs_info"),
-                "outcome": res.get("trade") or res.get("position") or res.get("reason"),
-                "status": res["status"],
+                "day": day, "version": VERSION, "spot_at_select": spot, "atm": atm,
+                "expiry": expiry, "strikes_scanned": scans,
+                "legs": res["legs_info"], "status": res["status"],
+                "trades": len(res["trades"]) + (1 if res["position"] else 0),
+                "reason": res.get("reason"),
             })
-            print(f"  {day}: {res['status']}")
+            print(f"  {day}: {res['status']} ({len(res['trades'])} closed, "
+                  f"{'1 open' if res['position'] else 'none open'})")
     _save_state(state_dir, state)
     return summary
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--date", help="YYYY-MM-DD (default: today, India time)")
+    ap.add_argument("--date", help='YYYY-MM-DD, or "YYYY-MM-DD redo" to recompute '
+                                   "that day (default: today, India time)")
     ap.add_argument("--card", default=str(HERE / "cards" / "nifty_option_breakout.json"))
     ap.add_argument("--state-dir", default=str(HERE / "paper_data"))
     a = ap.parse_args(argv)
     card = json.loads(Path(a.card).read_text())
     now = datetime.now(IST)
-    day = date.fromisoformat(a.date) if a.date else now.date()
+    parts = (a.date or "").split()
+    redo = len(parts) > 1 and parts[1].lower() == "redo"
+    day = date.fromisoformat(parts[0]) if parts else now.date()
     if day == now.date() and (now.hour, now.minute) < (15, 35):
         print("Market is still open. Run this after 3:35 PM India time.")
         return 0
@@ -170,11 +225,15 @@ def main(argv=None):
     except TokenError as e:
         print(f"ERROR: {e}")
         return 1
-    print(f"Paper trader - {card['name']} - {day}")
-    process_day(api, day, card, Path(a.state_dir))
+    print(f"{NAME} v{VERSION} - {card['name']} - {day}" + (" (redo)" if redo else ""))
+    state_dir = Path(a.state_dir)
+    if redo:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        redo_day(state_dir, day)
+    process_day(api, day, card, state_dir)
     try:  # the table is a convenience; never let it hide a successful run
         from .report import write_report
-        print(f"Report written: {write_report(Path(a.state_dir))}")
+        print(f"Report written: {write_report(state_dir)}")
     except Exception as e:  # noqa: BLE001
         print(f"(report skipped: {type(e).__name__}: {e})")
     return 0

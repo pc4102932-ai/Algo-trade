@@ -1,40 +1,27 @@
-# Paper trader - strategy card 1 (Nifty option breakout)
+# Algo Trade (paper trader)
 
-PAPER trading only. It never sends an order. It reads prices from Upstox and
-writes down what the strategy *would* have done.
+**Current version: v1.3** (see CHANGELOG.md for every version)
 
-## The rules (all numbers live in `cards/nifty_option_breakout.json`)
-1. At 9:20 AM take the Call and the Put (current expiry; on an expiry day the
-   next expiry) priced 50-70, closest to 60.
-2. Buy the first one that rises 50% above its 9:20 price. One side, one trade a day.
-3. Stop-loss = 50% of the buy price (rounded to the 0.05 tick).
-4. SL hit the same day -> done, no more trades that day.
-   Otherwise sell at 9:25 AM next trading day at market. SL stays active until then.
-5. No entries at or after 3:25 PM. 1 lot.
+Paper trading only: nothing here places a real order. It reads Upstox prices
+with the read-only Analytics Token and writes a table of what the strategy
+would have done.
 
-## What it produces (folder `paper_data/`)
-- `REPORT.md`       **the easy table**: one row per day (call and put picked, trigger
-                    levels and times, buy time and price, stop-loss, result, P&L).
-                    Open it on GitHub and it shows as a table. The same table is also
-                    shown at the bottom of every run's page in the Actions tab.
-- `trades.csv`      one row per finished trade, with profit/loss in points and rupees
-- `daily_log.jsonl` what it picked each day, and why
-- `state.json`      the position being carried overnight (if any)
+## Strategy card #1 - Nifty option breakout (cards/nifty_option_breakout.json)
+1. 9:20 AM: pick one Call and one Put priced 50-70, closest to 60 (current expiry; on an expiry day, the next expiry).
+2. Buy whichever side first rises 50% above its 9:20 price (62 -> 93). Entries allowed until 3:25 PM.
+3. Stop-loss = 50% of the buy price. One position at a time, 1 lot.
+4. If the stop-loss is hit the same day, that trade is closed. The OTHER side may then be bought, but only on a fresh cross of its trigger (no chasing a price that is already above it). Each side trades at most once a day. After a second stop-loss, the day ends.
+5. If the stop-loss is not hit, exit next trading day at 9:25 AM at whatever price.
+   (Set `"allow_other_side_after_sl": false` in the card to go back to one trade per day.)
 
-## How it runs
-GitHub runs it every weekday at 3:45 PM India time (see
-`.github/workflows/paper_trader.yml`). To run it by hand: GitHub -> Actions ->
-"Paper trader (card 1)" -> Run workflow (optionally type a date).
+## Where to look
+- `REPORT.md` (top folder): the date-wise table, newest day first, trade 1 and trade 2 on separate rows.
+- `algo_trader/paper_data/`: raw files (trades.csv, daily_log.jsonl, state.json).
 
-## Assumptions to confirm
-- Price "at 9:20" = open of the 9:20 one-minute candle.
-- A trigger counts when a minute's HIGH reaches +50%. If a minute opens above the
-  trigger, the fill is at that open. Slippage and brokerage are 0 for now.
-- If both sides trigger in the same minute, the bigger mover is taken.
-- SL is checked from the minute after entry. SL = 50% of the real fill price
-  (so a 93 buy gives 46.50, not 46).
-- Exit at 9:25 = open of the 9:25 candle.
-- One-minute candles cannot show the order of moves inside a minute.
+## Running it
+GitHub -> Actions -> "Paper trader" -> Run workflow. Leave the date box empty for today (after 3:35 PM IST), or type a date.
+To recompute a day (for example after a version upgrade), type `YYYY-MM-DD redo`, e.g. `2026-12-30 redo`.
+Data for expired contracts is not available on the free token, so redo only works until the end of that contract's expiry day.
 
 ## Tests
-`python3 -m algo_trader.test_rules` (12 scenarios, made-up prices, no internet)
+`python3 -m algo_trader.test_rules`

@@ -8,11 +8,16 @@ Rules (all numbers come from the card, nothing is hard-coded):
      on each side, the option priced inside the band (50-70) closest to the
      target (60).
   2. Watch both. The first one whose price touches / crosses
-     (select-time price + trigger_rise_percent) is bought. One side only.
+     (select-time price + trigger_rise_percent) is bought.
   3. Stop-loss = sl_percent_of_buy_price of the buy price (50%).
-  4. SL hit the same day  -> trade closed, no more trades that day.
-     Otherwise            -> sell at exit_time (09:25) of the next trading
-                             day at market. The SL stays active until then.
+  4. SL hit the same day  -> trade closed. The OTHER side may still be bought later
+                             the same day if it crosses its trigger after that exit.
+                             Each side trades at most once a day and there is never
+                             more than one open position. After the second trade's
+                             stop-loss, the day is finished.
+     Not stopped out      -> sell at exit_time (09:25) of the next trading day at
+                             market. The SL stays active until then. While a position
+                             is carried, no further trade is taken that day.
   5. Entries are allowed only before last_entry_time (15:25).
   6. Expiry: nearest expiry, but on an expiry day use the next one.
 """
@@ -83,29 +88,37 @@ def select_price(candles, day: date, select_time: time) -> Optional[float]:
 # --------------------------------------------------------------------------
 # entry
 # --------------------------------------------------------------------------
-def find_trigger(candles, day: date, ref: float, card: dict):
-    """First minute in the entry window whose high reaches the trigger price."""
+def find_trigger(candles, day: date, ref: float, card: dict, after=None, fresh=False):
+    """First minute in the entry window whose high reaches the trigger price.
+
+    after : only minutes that start after this time count (used for the second trade)
+    fresh : the price must CROSS the trigger in that minute, i.e. the previous minute
+            closed below it (so we never chase a price that is already above)
+    """
     trigger = round_tick(ref * (1 + card["trigger_rise_percent"] / 100.0))
     start = parse_hhmm(card["select_time"])
     stop = parse_hhmm(card["last_entry_time"])
+    prev_close = None
     for c in sorted(candles, key=lambda c: c.ts):
         if c.ts.date() != day:
             continue
         t = c.ts.time()
-        if t < start or t >= stop:
-            continue
-        if c.h >= trigger:
+        eligible = start <= t < stop and (after is None or c.ts > after)
+        crossing = prev_close is None or prev_close < trigger
+        if eligible and c.h >= trigger and (crossing or not fresh):
             base = c.o if c.o >= trigger else trigger  # gap up: filled at the open
             fill = round_tick(base * (1 + card.get("slippage_percent", 0) / 100.0))
             return {"candle": c, "trigger": trigger, "fill": fill,
                     "strength": c.h / trigger}
+        prev_close = c.c
     return None
 
 
 def _trade_record(pos: dict, exit_ts: datetime, exit_px: float, reason: str) -> dict:
     pts = round(exit_px - pos["entry_price"], 2)
     return {
-        "entry_date": pos["entry_date"], "side": pos["side"],
+        "entry_date": pos["entry_date"], "trade_no": pos.get("trade_no", 1),
+        "side": pos["side"],
         "trading_symbol": pos["trading_symbol"], "strike": pos["strike"],
         "expiry": pos["expiry"], "ref_price": pos["ref_price"],
         "trigger": pos["trigger"], "entry_time": pos["entry_time"],
@@ -124,11 +137,13 @@ def simulate_entry_day(day: date, legs: dict, card: dict) -> dict:
     legs = {"CE": leg_or_None, "PE": leg_or_None}; a leg is a dict with
     key, trading_symbol, strike, expiry (date), lot_size, ref, candles.
 
-    Returns {"status": "no_trade"} | {"status": "closed", "trade": {...}}
-            | {"status": "open", "position": {...}}
+    Returns {"status": "no_trade" | "closed" | "open",
+             "trades": [closed trade records, oldest first],
+             "position": open position or None,
+             "legs_info": what each side looked like (for the report)}
     """
-    hits = []
-    info = {"CE": None, "PE": None}   # what each side looked like, for the report
+    # what each side did (first touch of its trigger), for the report
+    info = {"CE": None, "PE": None}
     for side, leg in legs.items():
         if not leg or leg.get("ref") is None:
             continue
@@ -138,34 +153,67 @@ def simulate_entry_day(day: date, legs: dict, card: dict) -> dict:
             "ref": leg["ref"],
             "trigger": round_tick(leg["ref"] * (1 + card["trigger_rise_percent"] / 100.0)),
             "hit_time": h["candle"].ts.strftime("%H:%M") if h else None,
+            "result": "hit" if h else "not hit",
         }
-        if h:
-            hits.append((h["candle"].ts, -h["strength"], side, h))
-    if not hits:
-        return {"status": "no_trade", "legs_info": info,
-                "reason": "no option rose enough before the entry cut-off"}
-    hits.sort(key=lambda x: (x[0], x[1]))  # earliest first; tie -> bigger move
-    _, _, side, h = hits[0]
-    leg = legs[side]
-    entry = h["fill"]
-    sl = round_tick(entry * card["sl_percent_of_buy_price"] / 100.0)
-    pos = {
-        "entry_date": day.isoformat(), "side": side, "key": leg["key"],
-        "trading_symbol": leg["trading_symbol"], "strike": leg["strike"],
-        "expiry": leg["expiry"].isoformat(), "lot_size": leg["lot_size"],
-        "lots": card["lots"], "ref_price": leg["ref"], "trigger": h["trigger"],
-        "entry_time": h["candle"].ts.strftime("%Y-%m-%d %H:%M"),
-        "entry_price": entry, "sl": sl,
-    }
-    # stop-loss check on the remaining minutes of the same day
-    for c in sorted(leg["candles"], key=lambda c: c.ts):
-        if c.ts.date() != day or c.ts <= h["candle"].ts:
+
+    trades, position = [], None
+    used = set()
+    after = None  # after a stop-loss, only minutes after the exit count
+    allow_other = card.get("allow_other_side_after_sl", True)
+    while True:
+        hits = []
+        for side, leg in legs.items():
+            if side in used or not leg or leg.get("ref") is None:
+                continue
+            h = find_trigger(leg["candles"], day, leg["ref"], card,
+                             after=after, fresh=after is not None)
+            if h:
+                hits.append((h["candle"].ts, -h["strength"], side, h))
+        if not hits:
+            break
+        hits.sort(key=lambda x: (x[0], x[1]))  # earliest first; tie -> bigger move
+        _, _, side, h = hits[0]
+        used.add(side)
+        leg = legs[side]
+        entry = h["fill"]
+        pos = {
+            "entry_date": day.isoformat(), "trade_no": len(trades) + 1, "side": side,
+            "key": leg["key"], "trading_symbol": leg["trading_symbol"],
+            "strike": leg["strike"], "expiry": leg["expiry"].isoformat(),
+            "lot_size": leg["lot_size"], "lots": card["lots"], "ref_price": leg["ref"],
+            "trigger": h["trigger"],
+            "entry_time": h["candle"].ts.strftime("%Y-%m-%d %H:%M"),
+            "entry_price": entry,
+            "sl": round_tick(entry * card["sl_percent_of_buy_price"] / 100.0),
+        }
+        stopped = None
+        for c in sorted(leg["candles"], key=lambda c: c.ts):
+            if c.ts.date() != day or c.ts <= h["candle"].ts:
+                continue
+            if c.l <= pos["sl"]:
+                stopped = c
+                break
+        if stopped is None:
+            position = pos          # carried to the next day, no more trades today
+            break
+        px = stopped.o if stopped.o <= pos["sl"] else pos["sl"]  # gap down: open price
+        trades.append(_trade_record(pos, stopped.ts, px, "SL_SAME_DAY"))
+        after = stopped.ts
+        if not allow_other:
+            break
+
+    for side, d in info.items():
+        if d is None:
             continue
-        if c.l <= sl:
-            px = c.o if c.o <= sl else sl  # gap down: filled at the open
-            return {"status": "closed", "legs_info": info,
-                    "trade": _trade_record(pos, c.ts, px, "SL_SAME_DAY")}
-    return {"status": "open", "legs_info": info, "position": pos}
+        if side in used:
+            d["result"] = "bought"
+        elif d["hit_time"]:
+            d["result"] = "hit, not taken"
+    status = "open" if position else ("closed" if trades else "no_trade")
+    res = {"status": status, "legs_info": info, "trades": trades, "position": position}
+    if status == "no_trade":
+        res["reason"] = "no option rose enough before the entry cut-off"
+    return res
 
 
 # --------------------------------------------------------------------------
