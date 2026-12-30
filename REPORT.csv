@@ -1,0 +1,5 @@
+Date,Trade,Expiry,Nifty 9:20,Call strike,Call 9:20 price,Call needs,Call hit time,Call outcome,Put strike,Put 9:20 price,Put needs,Put hit time,Put outcome,Bought,Buy time,Buy price,Stop-loss,Result,Exit time,Exit price,P&L Rs,Total Rs,Version
+2026-12-30,1,2027-01-05,25403,25700,56.55,84.80,09:38,bought,25200,56.75,85.10,11:07,bought,Call,09:38,84.80,42.40,Stop-loss hit (same day),2026-12-30 10:56,42.40,-2756.00,-8680.75,1.4
+2026-12-30,2,2027-01-05,25403,25700,56.55,84.80,09:38,bought,25200,56.75,85.10,11:07,bought,Put,11:07,85.10,42.55,Open (carried to next day),-,,,,1.4
+2026-12-29,1,2027-01-05,25333,25650,65.40,98.10,,not hit,25100,64.65,97.00,12:24,hit,Put,12:24,97.00,48.50,Stop-loss hit (next morning),2026-12-30 09:15,48.50,-3152.50,-5924.75,v1.4
+2026-12-28,1,2026-12-29,25185,25300,68.95,,,not hit,25150,57.50,,,not hit,Call,10:19,103.40,51.70,Sold at 9:25 next day,2026-12-29 09:25,60.75,-2772.25,-2772.25,v1.4
