@@ -46,8 +46,8 @@ jobs:
       - name: Show the table on the run page
         if: always()
         run: |
-          if [ -f algo_trader/paper_data/REPORT.md ]; then
-            cat algo_trader/paper_data/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f REPORT.md ]; then
+            cat REPORT.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Save results back to the repo
@@ -55,6 +55,7 @@ jobs:
           git config user.name "paper-trader"
           git config user.email "paper-trader@users.noreply.github.com"
           git add algo_trader/paper_data
+          if [ -f REPORT.md ]; then git add REPORT.md; fi
           if git diff --cached --quiet; then
             echo "Nothing new to save."
           else
