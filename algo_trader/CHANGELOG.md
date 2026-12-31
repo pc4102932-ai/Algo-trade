@@ -2,6 +2,11 @@
 
 Use these names when we talk, e.g. "in Algo Trade v1.3 the Put trade appeared".
 
+## v1.5 (31 Dec 2026)
+- New view-only mode: type `preview` in the workflow date box (any time of day, even
+  during market hours). It shows today's chosen Call and Put strikes, their 9:20 prices,
+  buy triggers, current prices and any trade so far. It saves nothing.
+
 ## v1.4 (30 Dec 2026)
 - The report is now a CSV file, `REPORT.csv` in the top folder (GitHub shows it as a neat
   table, and it opens in Excel). Same information as before, but the Call and Put details are

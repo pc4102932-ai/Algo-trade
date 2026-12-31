@@ -8,7 +8,8 @@ from zoneinfo import ZoneInfo
 
 from . import engine
 from .engine import Candle
-from .paper_runner import (process_day, redo_day, _migrate_trades, TRADE_COLUMNS)
+from .paper_runner import (process_day, redo_day, _migrate_trades, TRADE_COLUMNS,
+                           preview_day)
 
 IST = ZoneInfo("Asia/Kolkata")
 CARD = json.loads((Path(__file__).parent / "cards" / "nifty_option_breakout.json").read_text())
@@ -350,6 +351,16 @@ def test_csv_report_two_trades():
         assert r1["Put hit time"] == "12:00" and r1["Put outcome"] == "bought"
         assert r1["Call outcome"] == "bought" and r1["Total Rs"] == r1["P&L Rs"]
         assert r2["Date"] == r1["Date"] and r2["Exit price"] == ""
+
+
+def test_preview_shows_picks_and_saves_nothing():
+    with tempfile.TemporaryDirectory() as td:
+        txt = preview_day(FakeAPI(scenario_two_trades), D1, CARD)
+        assert "View only" in txt and "CALL: strike" in txt and "PUT: strike" in txt
+        assert "buy trigger" in txt and "Trade 1: CE bought" in txt and "Trade 2: PE" in txt
+        assert list(Path(td).iterdir()) == []
+        quiet = preview_day(FakeAPI(lambda *a: day_candles(a[4], a[3])), D1, CARD)
+        assert "No trade so far." in quiet and "trigger not reached yet" in quiet
 
 
 def test_report_with_no_data():

@@ -1,6 +1,6 @@
 # Algo Trade (paper trader)
 
-**Current version: v1.4** (see CHANGELOG.md for every version)
+**Current version: v1.5** (see CHANGELOG.md for every version)
 
 Paper trading only: nothing here places a real order. It reads Upstox prices
 with the read-only Analytics Token and writes a table of what the strategy
@@ -20,6 +20,7 @@ would have done.
 
 ## Running it
 GitHub -> Actions -> "Paper trader" -> Run workflow. Leave the date box empty for today (after 3:35 PM IST), or type a date.
+To look at today's picks while the market is open (saves nothing), type `preview`.
 To recompute a day (for example after a version upgrade), type `YYYY-MM-DD redo`, e.g. `2026-12-30 redo`.
 Data for expired contracts is not available on the free token, so redo only works until the end of that contract's expiry day.
 

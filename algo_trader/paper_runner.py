@@ -7,12 +7,14 @@ Run once a day after the market closes (the GitHub workflow does this at 3:45 PM
     python -m algo_trader.paper_runner                  # today
     python -m algo_trader.paper_runner --date 2026-12-21
     python -m algo_trader.paper_runner --date "2026-12-30 redo"   # recompute that day
+    python -m algo_trader.paper_runner --date preview             # view only, any time
 """
 from __future__ import annotations
 
 import argparse
 import csv
 import json
+import os
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -126,6 +128,75 @@ def _scan_side(api, by_strike: dict, atm: float, side: str, day: date,
     return prices
 
 
+def _pick_legs(api, contracts, day: date, card: dict, spot: float):
+    """Choose the expiry and the Call/Put strikes for this day. Used by the daily run
+    and by the view-only preview."""
+    expiry = engine.pick_expiry({c["expiry"] for c in contracts}, day)
+    if expiry is None:
+        raise RuntimeError("no future expiry found in the instruments file")
+    step = 50.0
+    atm = round(spot / step) * step
+    legs, cache, scans = {}, {}, {}
+    for side in ("CE", "PE"):
+        by_strike = {c["strike"]: c for c in contracts
+                     if c["type"] == side and c["expiry"] == expiry}
+        prices = _scan_side(api, by_strike, atm, side, day, card, cache)
+        scans[side] = len([p for p in prices.values() if p is not None])
+        k = engine.pick_strike(prices, card["price_band_low"],
+                               card["price_band_high"], card["target_price"])
+        if k is None:
+            legs[side] = None
+            continue
+        c = by_strike[k]
+        legs[side] = {"key": c["key"], "trading_symbol": c["symbol"],
+                      "strike": k, "expiry": expiry, "lot_size": c["lot_size"],
+                      "ref": prices[k], "candles": cache[c["key"]]}
+    return expiry, atm, legs, scans
+
+
+def preview_day(api, day: date, card: dict) -> str:
+    """View-only: today's picks and how they stand right now. Saves NOTHING."""
+    idx = api.candles(card["index_key"], day)
+    spot = engine.select_price(idx, day, engine.parse_hhmm(card["select_time"]))
+    if spot is None:
+        return "No 9:20 price yet (before 9:21 AM, a holiday, or no data)."
+    contracts = api.load_options(card["underlying"])
+    expiry, atm, legs, _ = _pick_legs(api, contracts, day, card, spot)
+    res = engine.simulate_entry_day(day, legs, card)
+    last = idx[-1].ts.strftime("%H:%M") if idx else "?"
+    out = [f"Preview for {day} (data up to {last} IST). View only: nothing is saved.",
+           f"Nifty at 9:20: {spot:.0f}   Expiry used: {expiry}", ""]
+    for side, name in (("CE", "CALL"), ("PE", "PUT")):
+        L = legs.get(side)
+        if not L:
+            out.append(f"{name}: no option priced {card['price_band_low']}-"
+                       f"{card['price_band_high']}")
+            continue
+        info = res["legs_info"].get(side) or {}
+        cs = L["candles"]
+        now_p = cs[-1].c if cs else float("nan")
+        hi = max((c.h for c in cs if c.ts.strftime("%H:%M") >= card["select_time"]),
+                 default=float("nan"))
+        trig = info.get("trigger")
+        out.append(f"{name}: strike {L['strike']:g}  ({L['trading_symbol']})")
+        out.append(f"   9:20 price {L['ref']:.2f}  | buy trigger {trig:.2f}  | "
+                   f"price now {now_p:.2f}  | day high so far {hi:.2f}")
+        out.append("   " + ("trigger not reached yet" if not info.get("hit_time") else
+                            f"trigger reached at {info['hit_time']} ({info.get('result')})"))
+    out.append("")
+    for t in res["trades"]:
+        out.append(f"Trade {t['trade_no']}: {t['side']} bought {t['entry_time'][-5:]} @ "
+                   f"{t['entry_price']}, {t['exit_reason']} @ {t['exit_price']} "
+                   f"(P&L Rs {t['pnl_rupees']})")
+    p = res["position"]
+    if p:
+        out.append(f"Trade {p['trade_no']}: {p['side']} bought {p['entry_time'][-5:]} @ "
+                   f"{p['entry_price']}, stop-loss {p['sl']}. Still open.")
+    if not res["trades"] and not p:
+        out.append("No trade so far.")
+    return "\n".join(out)
+
+
 def process_day(api, day: date, card: dict, state_dir: Path) -> dict:
     state_dir.mkdir(parents=True, exist_ok=True)
     _migrate_trades(state_dir)
@@ -164,26 +235,7 @@ def process_day(api, day: date, card: dict, state_dir: Path) -> dict:
         if spot is None:
             summary["entry"] = "no market data (holiday?)"
         else:
-            expiry = engine.pick_expiry({c["expiry"] for c in contracts}, day)
-            if expiry is None:
-                raise RuntimeError("no future expiry found in the instruments file")
-            step = 50.0
-            atm = round(spot / step) * step
-            legs, cache, scans = {}, {}, {}
-            for side in ("CE", "PE"):
-                by_strike = {c["strike"]: c for c in contracts
-                             if c["type"] == side and c["expiry"] == expiry}
-                prices = _scan_side(api, by_strike, atm, side, day, card, cache)
-                scans[side] = len([p for p in prices.values() if p is not None])
-                k = engine.pick_strike(prices, card["price_band_low"],
-                                       card["price_band_high"], card["target_price"])
-                if k is None:
-                    legs[side] = None
-                    continue
-                c = by_strike[k]
-                legs[side] = {"key": c["key"], "trading_symbol": c["symbol"],
-                              "strike": k, "expiry": expiry, "lot_size": c["lot_size"],
-                              "ref": prices[k], "candles": cache[c["key"]]}
+            expiry, atm, legs, scans = _pick_legs(api, contracts, day, card, spot)
             res = engine.simulate_entry_day(day, legs, card)
             summary["entry"] = res["status"]
             for t in res["trades"]:
@@ -214,9 +266,12 @@ def main(argv=None):
     card = json.loads(Path(a.card).read_text())
     now = datetime.now(IST)
     parts = (a.date or "").split()
+    preview = bool(parts) and parts[0].lower() == "preview"
+    if preview:
+        parts = []
     redo = len(parts) > 1 and parts[1].lower() == "redo"
     day = date.fromisoformat(parts[0]) if parts else now.date()
-    if day == now.date() and (now.hour, now.minute) < (15, 35):
+    if not preview and day == now.date() and (now.hour, now.minute) < (15, 35):
         print("Market is still open. Run this after 3:35 PM India time.")
         return 0
     from .upstox_data import UpstoxData, TokenError
@@ -225,7 +280,16 @@ def main(argv=None):
     except TokenError as e:
         print(f"ERROR: {e}")
         return 1
-    print(f"{NAME} v{VERSION} - {card['name']} - {day}" + (" (redo)" if redo else ""))
+    print(f"{NAME} v{VERSION} - {card['name']} - {day}" + (" (redo)" if redo else "")
+          + (" (preview)" if preview else ""))
+    if preview:
+        text = preview_day(api, day, card)
+        print(text)
+        summ = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summ:  # also show it on the run page
+            with open(summ, "a") as fh:
+                fh.write("```\n" + text + "\n```\n")
+        return 0
     state_dir = Path(a.state_dir)
     if redo:
         state_dir.mkdir(parents=True, exist_ok=True)
