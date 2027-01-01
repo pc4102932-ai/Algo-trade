@@ -1,6 +1,6 @@
 # Algo Trade (paper trader)
 
-**Current version: v1.5** (see CHANGELOG.md for every version)
+**Current version: v1.6** (see CHANGELOG.md for every version)
 
 Paper trading only: nothing here places a real order. It reads Upstox prices
 with the read-only Analytics Token and writes a table of what the strategy

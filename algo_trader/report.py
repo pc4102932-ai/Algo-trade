@@ -175,7 +175,7 @@ CSV_HEAD = ["Date", "Trade", "Expiry", "Nifty 9:20",
             "Call strike", "Call 9:20 price", "Call needs", "Call hit time", "Call outcome",
             "Put strike", "Put 9:20 price", "Put needs", "Put hit time", "Put outcome",
             "Bought", "Buy time", "Buy price", "Stop-loss", "Result",
-            "Exit time", "Exit price", "P&L Rs", "Total Rs", "Version"]
+            "Exit time", "Exit price", "P&L Rs", "Version"]
 
 
 def _leg_cells(leg) -> list:
@@ -202,19 +202,48 @@ def to_csv_rows(rows: list[dict]) -> list[list]:
                        + _leg_cells(r["call"]) + _leg_cells(r["put"])
                        + [r["bought"] or "-", r["buy_time"] or "-", _n(r["buy_price"]),
                           _n(r["sl"]), r["result"], r["exit_time"] or "-",
-                          _n(r["exit_price"]), _n(r["pnl_rupees"]), _n(r["cumulative"]),
-                          r["version"] or f"v{VERSION}"])
+                          _n(r["exit_price"]), _n(r["pnl_rupees"]),
+                          r["version"] or "older"])
     return out
+
+
+def _dot(x: float) -> str:
+    return "🟢" if x > 0 else "🔴" if x < 0 else "⚪"
+
+
+def summary_rows(rows: list[dict]) -> list[list]:
+    """Two or three lines at the top of the CSV: total now, total before the latest
+    finished trade, and the change that trade made."""
+    done = [r for r in rows if r["pnl_rupees"] is not None]
+    blank = [""] * (len(CSV_HEAD) - 1)
+
+    def line(text, value):
+        cells = ["SUMMARY"] + blank
+        cells[CSV_HEAD.index("Result")] = text
+        cells[CSV_HEAD.index("P&L Rs")] = value
+        return cells
+    if not done:
+        return [line("⚪ No finished trades yet", "")]
+    latest = max(done, key=lambda r: (r["exit_time"], r["date"], r["trade_no"]))
+    total = round(sum(r["pnl_rupees"] for r in done), 2)
+    before = round(total - latest["pnl_rupees"], 2)
+    return [line(f"{_dot(total)} Total now", f"{total:.2f}"),
+            line(f"{_dot(before)} Before the latest trade", f"{before:.2f}"),
+            line(f"{_dot(latest['pnl_rupees'])} Change from the latest trade "
+                 f"({latest['date']} {latest['bought']})", f"{latest['pnl_rupees']:+.2f}")]
 
 
 def write_report(state_dir: Path, out: Path | None = None) -> Path:
     """Write the table as REPORT.csv in the top folder of the repo (next to the
     algo_trader folder). GitHub shows a .csv file as a neat table."""
     path = Path(out) if out else HERE.parent / "REPORT.csv"
-    with path.open("w", newline="", encoding="utf-8") as fh:
+    rows = build_rows(Path(state_dir))
+    # utf-8-sig so Excel shows the green/red circles correctly
+    with path.open("w", newline="", encoding="utf-8-sig") as fh:
         w = csv.writer(fh)
         w.writerow(CSV_HEAD)
-        w.writerows(to_csv_rows(build_rows(Path(state_dir))))
+        w.writerows(summary_rows(rows))
+        w.writerows(to_csv_rows(rows))
     return path
 
 

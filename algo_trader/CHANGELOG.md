@@ -2,10 +2,16 @@
 
 Use these names when we talk, e.g. "in Algo Trade v1.3 the Put trade appeared".
 
+## v1.6 (31 Dec 2026)
+- REPORT.csv now starts with 3 SUMMARY lines: Total now, Before the latest trade, and the
+  change from the latest finished trade (green circle = profit, red = loss).
+- The confusing "Total Rs" column is removed; each trade row shows only its own P&L.
+- Old days that were recorded before versions existed now show "older" in Version.
+
 ## v1.5 (31 Dec 2026)
-- New view-only mode: type `preview` in the workflow date box (any time of day, even
-  during market hours). It shows today's chosen Call and Put strikes, their 9:20 prices,
-  buy triggers, current prices and any trade so far. It saves nothing.
+- New view-only mode: type `preview` in the workflow date box, any time after 9:21 AM and
+  before the 3:35 PM limit (or later). It shows ONLY the two strikes picked at 9:20 (Call
+  and Put) with their 9:20 prices. It saves nothing and trades nothing.
 
 ## v1.4 (30 Dec 2026)
 - The report is now a CSV file, `REPORT.csv` in the top folder (GitHub shows it as a neat

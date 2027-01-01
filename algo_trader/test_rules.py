@@ -336,31 +336,54 @@ def test_report_written_to_chosen_place():
     assert (PKG.parent / "REPORT.csv") != (PKG / "paper_data" / "REPORT.csv")
 
 
-def test_csv_report_two_trades():
+def test_csv_report_two_trades_and_summary():
     from .report import write_report, CSV_HEAD
     with tempfile.TemporaryDirectory() as td:
         sd = Path(td)
         process_day(FakeAPI(scenario_two_trades), D1, CARD, sd)
         out = write_report(sd, sd / "REPORT.csv")
-        rows = list(csv.DictReader(out.open(newline="")))
-        assert list(rows[0].keys()) == CSV_HEAD and len(rows) == 2
+        allrows = list(csv.DictReader(out.open(newline="", encoding="utf-8-sig")))
+        assert list(allrows[0].keys()) == CSV_HEAD and "Total Rs" not in CSV_HEAD
+        summ = [r for r in allrows if r["Date"] == "SUMMARY"]
+        rows = [r for r in allrows if r["Date"] != "SUMMARY"]
+        assert allrows[:3] == summ and len(summ) == 3 and len(rows) == 2
+        pnl = float(rows[0]["P&L Rs"])
+        assert pnl < 0
+        assert summ[0]["Result"] == "🔴 Total now" and float(summ[0]["P&L Rs"]) == pnl
+        assert summ[1]["Result"] == "⚪ Before the latest trade" and float(summ[1]["P&L Rs"]) == 0
+        assert summ[2]["Result"].startswith("🔴 Change") and float(summ[2]["P&L Rs"]) == pnl
         r1, r2 = rows
         assert (r1["Trade"], r2["Trade"]) == ("1", "2")
         assert r1["Bought"] == "Call" and r2["Bought"] == "Put"
         assert r1["Result"] == "Stop-loss hit (same day)" and r2["Result"].startswith("Open")
         assert r1["Put hit time"] == "12:00" and r1["Put outcome"] == "bought"
-        assert r1["Call outcome"] == "bought" and r1["Total Rs"] == r1["P&L Rs"]
         assert r2["Date"] == r1["Date"] and r2["Exit price"] == ""
 
 
-def test_preview_shows_picks_and_saves_nothing():
+def test_summary_is_total_and_before_latest_trade():
+    from .report import summary_rows, CSV_HEAD
+    def r(day, n, ex, pnl):
+        return {"date": day, "trade_no": n, "exit_time": ex, "pnl_rupees": pnl, "bought": "Call"}
+    rows = [r("2026-12-28", 1, "2026-12-29 09:25", -2772.25),
+            r("2026-12-29", 1, "2026-12-30 09:15", -3152.5),
+            r("2026-12-30", 1, "2026-12-30 10:56", -2756.0),
+            r("2026-12-30", 2, "2026-12-31 09:25", 7036.25),
+            r("2026-12-31", 1, "", None)]                       # still open
+    s = summary_rows(rows)
+    vals = [x for line in s for x in line if x not in ("", "SUMMARY")]
+    assert "-1644.50" in vals and "-8680.75" in vals and "+7036.25" in vals
+    assert any("🟢 Change" in str(x) for x in vals) and any("🔴 Total now" in str(x) for x in vals)
+    assert "No finished" in summary_rows([])[0][CSV_HEAD.index("Result")]
+
+
+def test_preview_shows_only_the_two_strikes_and_saves_nothing():
     with tempfile.TemporaryDirectory() as td:
         txt = preview_day(FakeAPI(scenario_two_trades), D1, CARD)
-        assert "View only" in txt and "CALL: strike" in txt and "PUT: strike" in txt
-        assert "buy trigger" in txt and "Trade 1: CE bought" in txt and "Trade 2: PE" in txt
+        lines = txt.splitlines()
+        assert len(lines) == 3 and lines[1].startswith("CALL:") and lines[2].startswith("PUT")
+        assert "24350" in lines[1] and "23650" in lines[2]
+        assert "trigger" not in txt and "Trade" not in txt
         assert list(Path(td).iterdir()) == []
-        quiet = preview_day(FakeAPI(lambda *a: day_candles(a[4], a[3])), D1, CARD)
-        assert "No trade so far." in quiet and "trigger not reached yet" in quiet
 
 
 def test_report_with_no_data():

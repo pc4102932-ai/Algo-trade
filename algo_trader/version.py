@@ -1,2 +1,2 @@
 NAME = "Algo Trade"
-VERSION = "1.5"
+VERSION = "1.6"

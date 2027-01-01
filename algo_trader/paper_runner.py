@@ -155,45 +155,18 @@ def _pick_legs(api, contracts, day: date, card: dict, spot: float):
 
 
 def preview_day(api, day: date, card: dict) -> str:
-    """View-only: today's picks and how they stand right now. Saves NOTHING."""
+    """View-only: just the two strikes picked at 9:20. Saves NOTHING, trades nothing."""
     idx = api.candles(card["index_key"], day)
     spot = engine.select_price(idx, day, engine.parse_hhmm(card["select_time"]))
     if spot is None:
         return "No 9:20 price yet (before 9:21 AM, a holiday, or no data)."
     contracts = api.load_options(card["underlying"])
-    expiry, atm, legs, _ = _pick_legs(api, contracts, day, card, spot)
-    res = engine.simulate_entry_day(day, legs, card)
-    last = idx[-1].ts.strftime("%H:%M") if idx else "?"
-    out = [f"Preview for {day} (data up to {last} IST). View only: nothing is saved.",
-           f"Nifty at 9:20: {spot:.0f}   Expiry used: {expiry}", ""]
-    for side, name in (("CE", "CALL"), ("PE", "PUT")):
+    expiry, _atm, legs, _ = _pick_legs(api, contracts, day, card, spot)
+    out = [f"Strikes picked at 9:20 on {day}   (Nifty {spot:.0f}, expiry {expiry})"]
+    for side, name in (("CE", "CALL"), ("PE", "PUT ")):
         L = legs.get(side)
-        if not L:
-            out.append(f"{name}: no option priced {card['price_band_low']}-"
-                       f"{card['price_band_high']}")
-            continue
-        info = res["legs_info"].get(side) or {}
-        cs = L["candles"]
-        now_p = cs[-1].c if cs else float("nan")
-        hi = max((c.h for c in cs if c.ts.strftime("%H:%M") >= card["select_time"]),
-                 default=float("nan"))
-        trig = info.get("trigger")
-        out.append(f"{name}: strike {L['strike']:g}  ({L['trading_symbol']})")
-        out.append(f"   9:20 price {L['ref']:.2f}  | buy trigger {trig:.2f}  | "
-                   f"price now {now_p:.2f}  | day high so far {hi:.2f}")
-        out.append("   " + ("trigger not reached yet" if not info.get("hit_time") else
-                            f"trigger reached at {info['hit_time']} ({info.get('result')})"))
-    out.append("")
-    for t in res["trades"]:
-        out.append(f"Trade {t['trade_no']}: {t['side']} bought {t['entry_time'][-5:]} @ "
-                   f"{t['entry_price']}, {t['exit_reason']} @ {t['exit_price']} "
-                   f"(P&L Rs {t['pnl_rupees']})")
-    p = res["position"]
-    if p:
-        out.append(f"Trade {p['trade_no']}: {p['side']} bought {p['entry_time'][-5:]} @ "
-                   f"{p['entry_price']}, stop-loss {p['sl']}. Still open.")
-    if not res["trades"] and not p:
-        out.append("No trade so far.")
+        out.append(f"{name}: {L['strike']:g}   (9:20 price {L['ref']:.2f})" if L else
+                   f"{name}: none priced {card['price_band_low']}-{card['price_band_high']}")
     return "\n".join(out)
 
 
